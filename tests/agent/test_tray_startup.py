@@ -66,7 +66,7 @@ def test_every_string_handed_to_pystray_is_latin1_safe():
         def __init__(self, name, icon, title, menu):
             captured["title"], captured["menu"] = title, menu
 
-        def run(self):
+        def run(self, setup=None):
             pass
 
     class FakeMenuItem:

@@ -181,7 +181,7 @@ class TestSchemaAtStart:
         tray_app._health_check_loop = lambda: None
         seen = {}
 
-        def run_icon():
+        def run_icon(setup=None):
             assert building.wait(5)
             seen["title"] = tray_app._status_text()
             seen["order"] = list(order)

@@ -420,6 +420,11 @@ class TrayApp:
         server = uvicorn.Server(config)
         self._dashboard_server = server
         try:
+            if self._stop_event.is_set():
+                # The agent stopped (its icon loop failed) while this thread
+                # started: a shutdown that ran before the server above was
+                # set could not tell it to exit, so it must not serve.
+                return
             logger.info("dashboard on %s", dashboard_url(self._settings))
             self._dashboard_problem = serve_dashboard(server, loop)
             if self._dashboard_problem is not None:
@@ -466,10 +471,6 @@ class TrayApp:
         health_thread = threading.Thread(target=self._health_check_loop, daemon=True)
         health_thread.start()
 
-        if self._settings.dashboard_enabled:
-            self._dashboard_thread = threading.Thread(target=self._run_dashboard, daemon=True)
-            self._dashboard_thread.start()
-
         menu = pystray.Menu(
             pystray.MenuItem(lambda item: pystray_text(self._status_text()), self._open_dashboard),
             pystray.MenuItem(
@@ -481,7 +482,7 @@ class TrayApp:
         self._icon = pystray.Icon("devgraph", _make_icon(_OK_COLOR), pystray_text(self._status_text()), menu)
         try:
             if self._icon:
-                self._icon.run()
+                self._icon.run(setup=self._on_icon_running)
         except Exception:
             logger.critical("pystray event loop crashed", exc_info=True)
             self._stop_event.set()
@@ -498,12 +499,26 @@ class TrayApp:
                 self._registry.close()
             except Exception:
                 logger.warning("error closing registry after crash", exc_info=True)
+            raise
+
+    def _on_icon_running(self, icon: pystray.Icon) -> None:  # type: ignore[valid-type]
+        """pystray's setup callback, run once the icon's loop has started:
+        show the icon, then start the dashboard. A backend whose loop fails at
+        once never calls it, so no dashboard comes up after that failure's
+        shutdown has run."""
+        icon.visible = True
+        if self._settings.dashboard_enabled and not self._stop_event.is_set():
+            self._dashboard_thread = threading.Thread(target=self._run_dashboard, daemon=True)
+            self._dashboard_thread.start()
 
 
 def main() -> None:
     _configure_logging()
+    failed = False
     try:
         _run()
+    except Exception:
+        failed = True
     finally:
         # However the agent ends (Quit, a failed start, a crash out of
         # pystray's loop, the headless agent stopping), drop its PID file so
@@ -515,6 +530,12 @@ def main() -> None:
             lifecycle.forget_tray_pid(os.getpid())
         except Exception:
             pass
+    if failed:
+        # Exit now, non-zero: a pystray loop that failed before it started
+        # leaves its setup thread (not a daemon) waiting forever, which would
+        # keep this process alive, unrecorded, after its shutdown.
+        logging.shutdown()
+        os._exit(1)
 
 
 def _run() -> None:
@@ -531,9 +552,9 @@ def _run() -> None:
         TrayApp().start()
     except Exception:
         # Last line of defense: if the tray fails to start (or crashes out of
-        # pystray's loop before its own cleanup runs), log it and re-raise so
-        # the process exits non-zero and the failure is visible to whoever
-        # launched it; `main` clears the PID file.
+        # pystray's loop, after its own cleanup), log it and re-raise so the
+        # process exits non-zero and the failure is visible to whoever
+        # launched it; `main` clears the PID file and exits.
         logger.critical("tray app failed to start", exc_info=True)
         raise
 
