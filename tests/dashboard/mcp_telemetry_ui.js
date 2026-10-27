@@ -92,6 +92,10 @@ const bootGlobals = {
   buildElements: () => [],
   forceDirectedSettle: () => {},
   focusRotation: () => {},
+  dashTypeCounts: () => {},
+  showGraphUnavailable: () => {},
+  buildQueryFromState: () => {},
+  scheduleNeo4jRetry: () => {},
 };
 const boot = new Function(...Object.keys(bootGlobals),
   bootSrc + "\nreturn { bootConnect, refreshTelemetry };")(...Object.values(bootGlobals));

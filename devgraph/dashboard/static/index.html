@@ -345,7 +345,7 @@ table.logtable tbody tr:hover { background: color-mix(in oklab, var(--accent), t
 .topology-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
 .repo-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3; max-width: 420px; padding: 16px 20px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); color: var(--fg-2); font-size: 13px; line-height: 1.6; text-align: center; pointer-events: auto; }
 .repo-empty code { font-family: var(--font-mono); color: var(--fg); }
-.neo4j-down { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 4; max-width: 560px; padding: 10px 16px; border: 1px solid var(--danger); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); font-size: 13px; line-height: 1.5; }
+.neo4j-down { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 4; max-width: 560px; padding: 10px 16px; border: 1px solid var(--danger); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); font-size: 13px; line-height: 1.5; }
 .placeholder-note { font-size: 11px; color: var(--meta); line-height: 1.5; margin-top: 6px; }
 
 .settings-overlay { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: none; overflow-y: auto; }
@@ -3021,6 +3021,7 @@ const legendStatus = document.getElementById("neo4jStatusLegend");
    unavailable state rather than stuck on "Checking…" -- is reachable from
    tests. */
 async function bootConnect() {
+  dashTypeCounts(); // the built-in demo counts are never shown, even while the probe is out: the schema read fills them in
   try {
     const json = await runCypher("RETURN 1 AS ok");
     if (json.errors?.length) {
@@ -3046,17 +3047,50 @@ async function bootConnect() {
   } catch (e) {
     neo4jStatus.textContent = "Neo4j unreachable";
     neo4jStatus.style.color = "var(--danger)";
-    legendStatus.textContent = "Neo4j unreachable — showing demo graph";
+    legendStatus.textContent = "Neo4j unreachable";
     /* Neo4j didn't answer, so the card shows its Neo4j rows as unreachable
        instead of sitting on "Checking…"; store size is read from disk and
        can still be live. Polling picks Neo4j back up if it returns. */
     attemptMemoryMetrics({ neo4jDown: true });
     startMemoryPolling();
+    showGraphUnavailable();
     // The registered repositories still list (the registry needs no Neo4j).
     try { await populateRealRepos(false); } catch (e2) { /* the dashboard server itself is gone */ }
-    cy.add(buildElements());
-    forceDirectedSettle(() => focusRotation(null, 60));
+    // ...and their git history reads git, not the graph.
+    loadGitHistory(document.getElementById("repoSelect").value);
+    buildQueryFromState(); // the box names the selected repository, not the boot-time empty list
+    scheduleNeo4jRetry();
   }
+}
+/* While Neo4j can't be reached nothing on the page may be a made-up number:
+   the type rows and total are dashed (the static demo counts are never
+   shown), the canvas stays empty under the banner, and the graph-backed
+   cards say why they are empty instead of "Checking…". */
+function dashTypeCounts() {
+  NODE_TYPES.forEach(t => { t.count = null; });
+  renderTypeLists();
+  document.getElementById("entityTotal").textContent = "—";
+}
+function showGraphUnavailable() {
+  dashTypeCounts();
+  document.getElementById("godNodes").innerHTML = `<div class="count-note">Unavailable: Neo4j isn't reachable.</div>`;
+  clearInsights("Unavailable: Neo4j isn't reachable. This card fills in once it is.", "Unavailable");
+  document.getElementById("btnRecomputeInsights").disabled = true;
+}
+/* Recovery without a reload: while Neo4j is down, the same probe the boot
+   ran (RETURN 1 through /api/cypher, never recorded in the query log) is
+   retried on the memory card's cadence; the first answer runs the boot's
+   connected path (banner cleared, types, graph, insights). */
+const NEO4J_RETRY_MS = 15000;
+let neo4jRetryTimer = null;
+function scheduleNeo4jRetry() {
+  if (neo4jRetryTimer !== null) return;
+  neo4jRetryTimer = setTimeout(async () => {
+    neo4jRetryTimer = null;
+    let back = false;
+    try { back = !(await runCypher("RETURN 1 AS ok")).errors?.length; } catch (e) { /* the dashboard server itself is gone */ }
+    if (back) bootConnect(); else scheduleNeo4jRetry();
+  }, NEO4J_RETRY_MS);
 }
 bootConnect();
 
