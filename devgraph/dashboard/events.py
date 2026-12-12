@@ -1,8 +1,8 @@
 """In-process pub/sub for pushing live graph-change events to SSE clients.
 
 One `asyncio.Queue` per connected browser tab. `publish()` is the only
-method called from outside the dashboard's own event loop -- the tray's
-health-check thread and the watcher's debounce-timer threads call it
+method called from outside the dashboard's own event loop -- the agent's
+registry-poll thread and the watcher's debounce-timer threads call it
 directly (see `agent/sync.py`'s `RepoSync` and `agent/tray.py`'s
 `_check_registry_changes`),
 never the dashboard loop thread. `asyncio.Queue` is not thread-safe, so

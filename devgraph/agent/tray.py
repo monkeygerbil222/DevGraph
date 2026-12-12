@@ -42,7 +42,7 @@ from devgraph.dashboard.url import dashboard_url
 from devgraph.dashboard.events import EventBroadcaster
 from devgraph.graph.engine import GraphEngine
 from devgraph.indexer.git_history.extractor import sync_git_history
-from devgraph.registry.store import RepoRegistry
+from devgraph.registry.store import CHANGE_MARKER_POLL_S, RepoRegistry
 from devgraph.watcher.manager import WatcherManager
 
 logger = logging.getLogger(__name__)
@@ -140,6 +140,7 @@ class TrayApp:
         self._stop_event = threading.Event()
         self._icon: pystray.Icon | None = None  # type: ignore[valid-type]
         self._last_seen_registry_change = self._registry.last_changed_at()
+        self._registry_check_lock = threading.Lock()
         self._schema_rescans = SchemaRescanScheduler(
             self._engine, self._registry, on_rescanned=self._on_schema_rescanned,
             is_paused=lambda: self._paused, run_exclusive=self._watcher.run_exclusive,
@@ -264,9 +265,9 @@ class TrayApp:
             # take the whole tray process -- and with it the watcher and
             # indexer -- down.
             try:
-                self._check_registry_changes()
+                self._publish_repo_issues()
             except Exception:
-                logger.warning("registry-change check failed", exc_info=True)
+                logger.warning("failed to check repo issues", exc_info=True)
             try:
                 self._refresh_icon()
             except Exception:
@@ -277,9 +278,18 @@ class TrayApp:
                 logger.warning("heartbeat write failed", exc_info=True)
             self._stop_event.wait(self._settings.health_check_interval_s)
 
+    def _registry_poll_loop(self) -> None:
+        """Check the registry's change marker every `CHANGE_MARKER_POLL_S`,
+        on its own thread so a slow Neo4j health check never delays it."""
+        while not self._stop_event.wait(CHANGE_MARKER_POLL_S):
+            try:
+                self._check_registry_changes()
+            except Exception:
+                logger.warning("registry-change check failed", exc_info=True)
+
     def _check_registry_changes(self) -> None:
-        """Pick up add/remove/watch-flag changes made by another `devgraph`
-        CLI invocation while this tray process has been running.
+        """Pick up add/remove/watch-flag/trust changes made by another
+        `devgraph` CLI invocation while this tray process has been running.
 
         The tray owns the only live WatcherManager, but registry mutations
         happen in whatever short-lived process ran the CLI command -- there
@@ -288,32 +298,31 @@ class TrayApp:
         registry/store.py). Without this poll, a repo added or re-enabled
         after the tray started stays fully unwatched (though still
         indexable on demand via `rescan`) until the tray is restarted.
-        
-        Also publishes repo_issues event if any repos have path problems.
+        The dashboard reloads on the `registry_changed` event, paused or not.
         """
-        try:
-            current = self._registry.last_changed_at()
-        except Exception:
-            return
-        if current != self._last_seen_registry_change:
+        with self._registry_check_lock:
+            try:
+                current = self._registry.last_changed_at()
+            except Exception:
+                return
+            if current == self._last_seen_registry_change:
+                return
             self._last_seen_registry_change = current
-            if not self._paused:
-                try:
+            try:
+                if not self._paused:
                     self._watcher.refresh()
-                    self._events.publish({"type": "registry_changed"})
-                except Exception:
-                    logger.warning("watcher refresh after registry change failed", exc_info=True)
-        
-        # Always check for repo issues and broadcast them
-        try:
-            repo_issues = self._watcher.get_repo_issues()
-            if repo_issues:
-                self._events.publish({
-                    "type": "repo_issues",
-                    "issues": repo_issues,
-                })
-        except Exception:
-            logger.warning("failed to check repo issues", exc_info=True)
+            except Exception:
+                logger.warning("watcher refresh after registry change failed", exc_info=True)
+            self._events.publish({"type": "registry_changed"})
+
+    def _publish_repo_issues(self) -> None:
+        """Publish a repo_issues event if any repos have path problems."""
+        repo_issues = self._watcher.get_repo_issues()
+        if repo_issues:
+            self._events.publish({
+                "type": "repo_issues",
+                "issues": repo_issues,
+            })
 
     def _write_heartbeat(self) -> None:
         """Write a UTC timestamp `status`/`doctor` read to report tray liveness.
@@ -470,6 +479,7 @@ class TrayApp:
         threading.Thread(target=self._start_watching, daemon=True).start()
         health_thread = threading.Thread(target=self._health_check_loop, daemon=True)
         health_thread.start()
+        threading.Thread(target=self._registry_poll_loop, daemon=True).start()
 
         menu = pystray.Menu(
             pystray.MenuItem(lambda item: pystray_text(self._status_text()), self._open_dashboard),

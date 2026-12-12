@@ -829,6 +829,21 @@ def reset_schema(
         )
 
 
+def schema_apply_hint(repo_id: str, *, watched: bool = True, agent_running: bool = True) -> str:
+    """When a pending (valid) schema change reaches the graph, for doctor and
+    the dashboard: the agent applies it after its quiet period
+    (`agent.schema_rescan`), to watched repositories only."""
+    from devgraph.agent.schema_rescan import QUIET_PERIOD_S
+
+    now = f"`devgraph rescan {repo_id} --now` applies it at once"
+    minutes = round(QUIET_PERIOD_S / 60)
+    if not watched:
+        return f"{now} (the agent applies schema changes to watched repositories only)"
+    if not agent_running:
+        return f"{now}, or the agent about {minutes} minutes after it starts (none is running)"
+    return f"the running agent applies it about {minutes} minutes after the last edit, or {now}"
+
+
 def project_config_notes(repo_id: str) -> list[str]:
     """When flipping a repository's project-config switch takes effect (both directions; shared by the CLI and the dashboard)."""
     return [

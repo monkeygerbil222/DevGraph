@@ -1204,14 +1204,20 @@ def _stale_schema_objects(engine: Any, repos: list[Any]) -> list[Any]:
     return stale_generated_objects(engine, declared)
 
 
-def _schema_drift_findings(engine: Any, repos: list[Any]) -> list[dict[str, Any]]:
+def _schema_drift_findings(engine: Any, repos: list[Any], agent_running: bool = False) -> list[dict[str, Any]]:
     """Per active repository: is the graph built with the schema the file hashes to?
 
-    `applied`, `pending` (a warning, fixed by the next rescan) or `never
-    applied` (a schema exists but no rescan recorded one). Mirrors
-    `schema_pending`: no recorded state and no schema is in sync.
+    `applied`, `pending` (a warning, fixed by the next rescan), `never
+    applied` (a schema exists but no rescan recorded one) or `invalid` (the
+    changed file can't be applied; the graph keeps the last applied schema).
+    Mirrors `schema_pending`: no recorded state and no schema is in sync.
+    Each says when the change is applied: by the agent after its quiet period
+    when `agent_running` and the repository is watched, or by `rescan --now`.
     """
-    from devgraph.config.project_schema import ABSENT_SCHEMA_HASH, schema_file_hash
+    from devgraph.config.edits import schema_apply_hint
+    from devgraph.config.project_schema import (
+        ABSENT_SCHEMA_HASH, ProjectSchemaError, resolve_effective_schema, schema_file_hash,
+    )
     from devgraph.config.project_switch import project_config_enabled
 
     findings: list[dict[str, Any]] = []
@@ -1225,26 +1231,33 @@ def _schema_drift_findings(engine: Any, repos: list[Any]) -> list[dict[str, Any]
             findings.append({"repo_id": repo.repo_id, "status": "error", "detail": f"could not read the applied schema: {exc}"})
             continue
         disabled = not project_config_enabled(repo.path)
+        hint = schema_apply_hint(repo.repo_id, watched=repo.watch_enabled, agent_running=agent_running)
+        invalid = False
+        if not disabled and not current.startswith("unreadable:") and (recorded is None or current != recorded["hash"]):
+            try:
+                resolve_effective_schema(repo.path)
+            except ProjectSchemaError:
+                invalid = True
         if current.startswith("unreadable:"):
             status, detail = "unreadable", "schema file unreadable"
         elif recorded is None and current == ABSENT_SCHEMA_HASH:
             status, detail = "applied", "no schema; graph is in sync"
+        elif invalid and recorded is None:
+            status, detail = "invalid", f"the schema file is invalid and none has been applied; once it is fixed, {hint}"
+        elif invalid:
+            status, detail = "invalid", (
+                f"the schema file is invalid, so the graph keeps the last applied schema; once it is fixed, {hint}"
+            )
         elif recorded is None:
-            status, detail = "never applied", f"a schema exists but no rescan has applied one; run `devgraph rescan {repo.repo_id} --now`"
+            status, detail = "never applied", f"a schema exists but no rescan has applied one; {hint}"
         elif disabled and current == recorded["hash"]:
             status, detail = "applied", "project config disabled; built-in schema applied"
         elif disabled:
-            status, detail = "pending", (
-                f"project config disabled; built-in schema applied at the next rescan "
-                f"(devgraph rescan {repo.repo_id} --now)"
-            )
+            status, detail = "pending", f"project config disabled; the built-in schema is not applied yet; {hint}"
         elif current == recorded["hash"]:
             status, detail = "applied", "graph is in sync with the schema file"
         else:
-            status, detail = "pending", (
-                f"the schema changed since the graph was built; applied at the next rescan, "
-                f"or `devgraph rescan {repo.repo_id} --now`"
-            )
+            status, detail = "pending", f"the schema changed since the graph was built; {hint}"
         findings.append({"repo_id": repo.repo_id, "status": status, "detail": detail})
     return findings
 
@@ -1578,7 +1591,9 @@ def doctor(
     else:
         drift_engine = GraphEngine(settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password)
         try:
-            drift = _schema_drift_findings(drift_engine, present_repos)
+            drift = _schema_drift_findings(
+                drift_engine, present_repos, agent_running=_tray_liveness_text(settings) == "running"
+            )
         finally:
             drift_engine.close()
         if not drift:

@@ -31,7 +31,7 @@ from devgraph.dashboard.serving import DashboardFailure, serve_dashboard
 from devgraph.dashboard.url import dashboard_url
 from devgraph.graph.engine import GraphEngine
 from devgraph.indexer.git_history.extractor import sync_git_history
-from devgraph.registry.store import RepoRegistry
+from devgraph.registry.store import CHANGE_MARKER_POLL_S, RepoRegistry
 from devgraph.watcher.manager import WatcherManager
 
 logger = logging.getLogger(__name__)
@@ -89,6 +89,7 @@ class HeadlessAgent:
         self._preparing = False
         self._stop_event = threading.Event()
         self._last_seen_registry_change = self._registry.last_changed_at()
+        self._registry_check_lock = threading.Lock()
         self._schema_rescans = SchemaRescanScheduler(
             self._engine, self._registry, on_rescanned=self._on_schema_rescanned,
             run_exclusive=self._watcher.run_exclusive,
@@ -194,22 +195,29 @@ class HeadlessAgent:
                 self._healthy = False
             if self._stop_event.is_set():
                 break
-            self._check_registry_changes()
             self._write_heartbeat()
             self._stop_event.wait(self._settings.health_check_interval_s)
 
+    def _registry_poll_loop(self) -> None:
+        """Check the registry's change marker every `CHANGE_MARKER_POLL_S`
+        (see `TrayApp._registry_poll_loop`)."""
+        while not self._stop_event.wait(CHANGE_MARKER_POLL_S):
+            self._check_registry_changes()
+
     def _check_registry_changes(self) -> None:
-        try:
-            current = self._registry.last_changed_at()
-        except Exception:
-            return
-        if current != self._last_seen_registry_change:
+        with self._registry_check_lock:
+            try:
+                current = self._registry.last_changed_at()
+            except Exception:
+                return
+            if current == self._last_seen_registry_change:
+                return
             self._last_seen_registry_change = current
             try:
                 self._watcher.refresh()
-                self._events.publish({"type": "registry_changed"})
             except Exception:
                 logger.warning("watcher refresh after registry change failed", exc_info=True)
+            self._events.publish({"type": "registry_changed"})
 
     def _write_heartbeat(self) -> None:
         heartbeat_path = self._settings.registry_db_path.parent / "tray_heartbeat.txt"
@@ -266,6 +274,7 @@ class HeadlessAgent:
         threading.Thread(target=self._start_watching, daemon=True).start()
         health_thread = threading.Thread(target=self._health_check_loop, daemon=True)
         health_thread.start()
+        threading.Thread(target=self._registry_poll_loop, daemon=True).start()
 
         if self._settings.dashboard_enabled:
             self._dashboard_thread = threading.Thread(target=self._run_dashboard, daemon=True)

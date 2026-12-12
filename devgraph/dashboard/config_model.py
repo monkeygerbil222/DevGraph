@@ -232,12 +232,13 @@ def _trust_badges(repo_id: str, trust: str | None) -> list[dict[str, str]]:
                   f"{untrusted_reason(repo_id, trust)}. Review the file, then run that in a terminal. {_WHOLE_GRAPH}")]
 
 
-def _schema_badges(state: str, error: str | None) -> list[dict[str, str]]:
+def _schema_badges(record: Any, state: str, error: str | None) -> list[dict[str, str]]:
+    hint = edits.schema_apply_hint(record.repo_id, watched=record.watch_enabled)
     return {
         "pending": [badge("warn", "schema-pending", "Schema change pending",
-                          "The schema file changed since it was applied; rescan to apply it.")],
+                          f"The schema file changed since it was applied; {hint}.")],
         "never": [badge("warn", "schema-never", "Schema never applied",
-                        "The schema file has not been applied to the graph yet; rescan to apply it.")],
+                        f"The schema file has not been applied to the graph yet; {hint}.")],
         "invalid": [badge("error", "schema-invalid", f"{SCHEMA_FILENAME} is invalid", error or "")],
         "disabled": [badge("muted", "not-served", "Project config disabled",
                            "The schema file is not applied while project config is disabled.")],
@@ -310,7 +311,7 @@ def _schema_block(record: Any, root: Path, info: dict[str, Any], conflicts: list
         "error": error,
         "fingerprint": edits.file_fingerprint(path),
         "extends": extends,
-        "badges": _schema_badges(state, error),
+        "badges": _schema_badges(record, state, error),
         "node_types": [
             {"label": e["label"], "yaml": dump_entry(e), "entry": form_entry(e), "editable": True,
              "badges": _conflict_badges(e["label"], record.repo_id, conflicts)}

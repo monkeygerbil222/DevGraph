@@ -18,6 +18,11 @@ from pathlib import Path
 
 from devgraph.paths import same_directory
 
+#: How often the agent reads the change marker (`last_changed_at`), as the MCP
+#: server's tool plane does (`RELOAD_INTERVAL_S`): a change made in a terminal
+#: reaches the watcher and the dashboard within this, not the health check's 30 s.
+CHANGE_MARKER_POLL_S = 2.0
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS repos (
     repo_id TEXT PRIMARY KEY,
@@ -99,7 +104,7 @@ class RepoRegistry:
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         # Marker file the long-lived tray process polls (see agent/tray.py's
-        # health-check loop) to notice registry mutations made by a *different*
+        # registry-poll loop, every CHANGE_MARKER_POLL_S) to notice registry mutations made by a *different*
         # process -- e.g. `devgraph add`/`remove`/`watch enable|disable` run
         # from a fresh CLI invocation while the tray's WatcherManager is
         # already running in its own process with its own in-memory copy of
@@ -181,7 +186,7 @@ class RepoRegistry:
     def last_changed_at(self) -> str | None:
         """Timestamp of the most recent add/remove/watch-flag mutation, if any.
 
-        Read by the tray process's health-check loop to detect registry
+        Read by the agent's registry-poll loop to detect registry
         changes made by other `devgraph` CLI invocations; see the marker
         path comment in `__init__`.
         """

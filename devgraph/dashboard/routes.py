@@ -615,7 +615,8 @@ def build_router(
         except ProjectSchemaError as exc:
             state = "invalid"
             error = str(exc)
-            notices.append(f"{record.repo_id}: schema file is invalid: {exc}")
+            keeps = ", so the graph keeps the last applied schema" if applied is not None else ""
+            notices.append(f"{record.repo_id}: schema file is invalid{keeps}: {exc}")
             declaration = None
         if declaration is not None:
             for node_type in declaration.node_types:
@@ -625,7 +626,10 @@ def build_router(
                 if relationship.color:
                     colors[relationship.type] = relationship.color
         if state == "pending":
-            notices.append(f"{record.repo_id}: schema file changed since it was applied; rescan to apply it")
+            notices.append(
+                f"{record.repo_id}: schema file changed since it was applied; "
+                f"{edits.schema_apply_hint(record.repo_id, watched=record.watch_enabled)}"
+            )
         return {"labels": project_labels, "rels": project_rels, "colors": colors, "state": state, "notices": notices,
                 "error": error}
 
