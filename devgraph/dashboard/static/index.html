@@ -457,6 +457,11 @@ table.dstable input[type="text"] { width: 100%; }
 .cfg-form .cfg-row-actions { display: flex; gap: 8px; }
 .cfg-confirm ul { margin: 4px 0 0 18px; }
 .cfg-error { font-size: 12.5px; color: var(--danger); white-space: pre-wrap; line-height: 1.5; }
+/* after a 412 on an entry someone else changed: their change, and the user's own text kept apart */
+.cfg-mine { display: flex; flex-direction: column; gap: 6px; border: 1px solid color-mix(in oklab, var(--warn), transparent 60%); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; color: var(--fg-2); }
+.cfg-mine pre { margin: 0; max-height: 140px; overflow: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.cfg-mine textarea.cfg-yaml { min-height: 0; height: 120px; }
+.cfg-mine button { align-self: flex-start; }
 .pagefoot { position: relative; z-index: 1; border-top: 1px solid var(--border-soft); padding: 24px var(--space-6); color: var(--meta); font-size: 12px; max-width: var(--container-max); margin-inline: auto; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: color-mix(in oklab, var(--bg) 88%, transparent); }
 </style>
 </head>
@@ -839,6 +844,13 @@ table.dstable input[type="text"] { width: 100%; }
   <textarea class="cfg-yaml" id="configYaml" spellcheck="false" aria-label="Entry YAML"></textarea>
   <div class="cfg-confirm" id="configModalConfirm" style="display:none"></div>
   <div class="cfg-error" id="configModalError" role="alert" style="display:none"></div>
+  <div class="cfg-mine" id="configMine" style="display:none">
+    <span id="configMineDiffLabel">Changed on disk since you opened it:</span>
+    <pre id="configMineDiff" aria-labelledby="configMineDiffLabel"></pre>
+    <label for="configMineText">Your unsaved text (not saved; the editor above holds the file's current entry):</label>
+    <textarea class="cfg-yaml" id="configMineText" readonly spellcheck="false"></textarea>
+    <button type="button" class="btn btn-sm" id="configMineUse">Use my text instead</button>
+  </div>
   <div class="modal-actions"><button class="btn btn-sm" id="configModalReload" style="display:none">Reload</button><button class="btn btn-sm" id="configModalCancel">Cancel</button><button class="btn btn-sm btn-primary" id="configModalSave">Save</button></div>
 </div></div>
 <div class="modal-overlay" id="configResetModal"><div class="modal-box cfg-modal-box" role="dialog" aria-modal="true" aria-labelledby="configResetTitle">
@@ -3716,7 +3728,9 @@ function renderConfigModal() {
     confirm.appendChild(list);
   }
   configShow("configModalConfirm", edit.confirmed);
-  const label = edit.step === "warn" ? "Continue" : edit.confirmed ? verb + " anyway" : verb;
+  configShow("configMine", edit.step === "edit" && !!edit.mine);
+  document.getElementById("configMineUse").disabled = !!edit.busy;
+  const label =edit.step === "warn" ? "Continue" : edit.confirmed ? verb + " anyway" : verb;
   /* the destination is what the dry run checked: it cannot change under a request */
   document.getElementById("configDest").disabled = !!edit.busy;
   /* ...and neither can the text: typed meanwhile, it would be written unreviewed or lost on close */
@@ -3840,6 +3854,7 @@ function openConfigEditor(opts) {
   const modal = document.getElementById("configModal");
   modal.onclick = ev => { if (ev.target === modal) configCloseEditor(); };
   document.getElementById("configModalReload").onclick = configReload;
+  document.getElementById("configMineUse").onclick = configUseMine;
   configSetError("");
   configSetStatus("");
   renderConfigModal();
@@ -3934,7 +3949,13 @@ async function configSave(ev) {
     }
   }
 }
-/* after a 412: pick up the file's current fingerprint, keep the user's text */
+/* After a 412: pick up the file's current fingerprint. An edit of an entry
+   that is itself different on disk now must not undo that change on the next
+   Save: the editor takes the entry as it is on disk, and the user's unsaved
+   text is kept apart below it, with the lines that changed on disk, until
+   they redo their change on top or deliberately use their own text. Text
+   for anything else (an add, a copy, another scope's entry, or an entry the
+   other change left alone) is kept in the editor: saving it undoes nothing. */
 async function configReload() {
   const edit = configEdit;
   if (!edit) return;
@@ -3945,8 +3966,72 @@ async function configReload() {
   applyConfigScope(scope, res.body);
   edit.fps[scope] = configFingerprint(scope, edit.section);
   edit.confirmed = false;
+  const yaml = document.getElementById("configYaml");
+  const mine = yaml.value;
+  const own = (edit.op === "replace" || edit.op === "delete") && scope === edit.scope;
+  const now = own ? configEntryNow(scope, edit.section, edit.name) : null;
+  const theirs = now ? configLineDiff(edit.openText, now.yaml || "") : [];
+  let message = "Reloaded the current file; your text is kept. Review it and save again.";
+  if (own && !now) {
+    message = edit.name + " is no longer in the file on disk: another change removed it. " +
+      (edit.op === "delete" ? "There is nothing left to delete." : "Your text is kept, but Save can't replace it; Cancel, then add it again if you still want it.");
+  } else if (theirs.length) {
+    const opened = edit.openText;
+    const rep = configFormFromEntry(edit.section, now.entry);
+    Object.assign(edit, { openText: now.yaml || "", openEntry: now.entry, formText: now.yaml || "", formState: rep.ok ? rep.form : null,
+      order: configIsMap(now.entry) ? Object.keys(now.entry) : [], parseRefused: null, crossName: null });
+    yaml.value = now.yaml || "";
+    if (edit.mode === "form" && rep.ok) renderConfigForm(edit);
+    const kept = edit.op !== "delete" && mine !== opened && mine !== yaml.value;
+    edit.mine = kept ? mine : null;
+    if (kept) {
+      document.getElementById("configMineDiff").textContent = theirs.join("\n");
+      document.getElementById("configMineText").value = mine;
+    }
+    message = edit.name + " changed on disk since you opened it. The editor now shows it as it is on disk" +
+      (kept ? "; your unsaved text is kept below. Redo your change on top, or use your text to replace theirs." : ".");
+  }
   renderConfigModal();
-  configSetError("Reloaded the current file; your text is kept. Review it and save again.");
+  configSetError(message);
+  /* Reload hid itself, taking the focus with it */
+  configEditorFocusTarget().focus();
+}
+/* the reloaded scope's entry `name` in `section` ({ yaml, entry, ... }), or null when it is gone */
+function configEntryNow(scope, section, name) {
+  const block = configScopeBlock(scope);
+  if (!block) return null;
+  const list = section === "tools" ? block.tools.entries : section === "node_types" ? block.schema.node_types : block.schema.relationships;
+  const key = section === "tools" ? "name" : section === "node_types" ? "label" : "type";
+  return (list || []).find(item => item[key] === name) || null;
+}
+/* The lines that differ between two texts, "- " for a line only in `before`
+   and "+ " for one only in `after`, in order (a longest-common-subsequence
+   walk; entries are a few dozen lines). Empty when they are the same. */
+function configLineDiff(before, after) {
+  const a = String(before).split("\n"), b = String(after).split("\n");
+  const keep = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--) keep[i][j] = a[i] === b[j] ? keep[i + 1][j + 1] + 1 : Math.max(keep[i + 1][j], keep[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; }
+    else if (j >= b.length || (i < a.length && keep[i + 1][j] >= keep[i][j + 1])) out.push("- " + a[i++]);
+    else out.push("+ " + b[j++]);
+  }
+  return out;
+}
+/* "Use my text instead": the kept text back in the editor, as a deliberate
+   choice to replace the change on disk (shown above it) on the next Save */
+function configUseMine() {
+  const edit = configEdit;
+  if (!edit || edit.busy || !edit.mine) return;
+  document.getElementById("configYaml").value = edit.mine;
+  edit.mine = null;
+  edit.mode = "yaml";
+  configTextChanged();
+  configSetError("Your text is back in the editor: saving it replaces the change made on disk.");
+  document.getElementById("configYaml").focus();
 }
 /* ── whole-file reset: a dry run lists what goes, then the scope's name typed
    in full and an armed Reset; the confirm carries the dry run's fingerprint,
