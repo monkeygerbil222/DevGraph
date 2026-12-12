@@ -117,7 +117,7 @@ def calls(monkeypatch):
             return {**DICT_PAYLOAD, "results": [dict(r) for r in DICT_PAYLOAD["results"]]}
 
         monkeypatch.setattr(devgraph_tools, name, recorder)
-    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id: [])
+    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id, engine=None: [])
     return log
 
 

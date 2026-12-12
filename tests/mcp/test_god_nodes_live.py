@@ -121,7 +121,7 @@ def test_cross_repo_god_nodes_ranks_every_repositorys_declared_labels(tmp_path, 
         mcp_server, "get_settings", lambda: Settings(registry_db_path=tmp_path / "r.sqlite3", allow_cross_repo=True)
     )
     declared = {"a": ("Runbook",), "b": ("Adr",)}
-    monkeypatch.setattr(mcp_server.devgraph_tools, "declared_node_labels", lambda registry, repo_id: declared.get(repo_id, ()))
+    monkeypatch.setattr(mcp_server.devgraph_tools, "declared_node_labels", lambda registry, repo_id, engine=None: declared.get(repo_id, ()))
     for name in declared:
         (tmp_path / name).mkdir()
     records = [_Repo(name, tmp_path / name) for name in declared]

@@ -28,6 +28,7 @@ from devgraph.config.project_schema import (
     ProjectSchemaError,
     resolve_effective_schema,
 )
+from devgraph.config.project_switch import project_config_enabled
 from devgraph.config.project_tools import DEFAULT_TIMEOUT_S
 from devgraph.graph.engine import GraphEngine
 from devgraph.indexer.calls import STOP_METHODS
@@ -744,15 +745,29 @@ def ranked_search(
     return ranked, max(row["total"], len(found)), False
 
 
-def declared_node_labels(registry: RepoRegistry | None, repo_id: str) -> tuple[str, ...]:
-    """Node labels a repository's devgraph.schema.yaml declares; () if none.
+def declared_node_labels(
+    registry: RepoRegistry | None, repo_id: str, engine: GraphEngine | None = None
+) -> tuple[str, ...]:
+    """Node labels a repository's applied project schema declares; () if none.
 
-    A missing or invalid schema declares nothing -- searching just the
-    built-in labels is the safe fallback, not an error for the agent.
+    Read from the schema state recorded on the Repository node when the graph
+    was last built (what `schema_pending` and the dashboard compare against),
+    so an edited, deleted or invalid devgraph.schema.yaml doesn't hide the
+    nodes its last applied version created until the next rescan applies it.
+    Only a repository with nothing applied yet (or no `engine`) falls back to
+    the file; a missing or invalid file then declares nothing -- searching
+    just the built-in labels is the safe fallback, not an error for the
+    agent. A repository whose project config is switched off declares nothing.
     """
     repo = registry.get(repo_id) if registry is not None else None
-    if repo is None:
+    if repo is None or not project_config_enabled(repo.path):
         return ()
+    applied = engine.read_applied_schema(repo_id) if engine is not None else None
+    if applied is not None:
+        return tuple(
+            label for label in applied.get("labels") or []
+            if label not in schema.NODE_LABELS and LABEL_PATTERN.fullmatch(label or "")
+        )
     try:
         effective = resolve_effective_schema(repo.path)
     except ProjectSchemaError:
@@ -1540,12 +1555,14 @@ def god_nodes(
     return envelope
 
 
-def all_declared_node_labels(registry: RepoRegistry | None) -> tuple[str, ...]:
+def all_declared_node_labels(registry: RepoRegistry | None, engine: GraphEngine | None = None) -> tuple[str, ...]:
     """Every registered repository's declared node labels, each once, for a cross-repository query."""
     if registry is None:
         return ()
     return tuple(
-        dict.fromkeys(label for repo in registry.list_repos() for label in declared_node_labels(registry, repo.repo_id))
+        dict.fromkeys(
+            label for repo in registry.list_repos() for label in declared_node_labels(registry, repo.repo_id, engine)
+        )
     )
 
 

@@ -379,6 +379,9 @@ class _ServerEngine:
     def run_cypher(self, query, params=None):
         return []
 
+    def read_applied_schema(self, repo_id):
+        return None
+
     def run_read_cypher(self, query, parameters, *, timeout_s, max_rows):
         return [], False
 
@@ -417,7 +420,7 @@ def recorder(monkeypatch):
         return {"count": 1, "results": [{"name": "X"}], "truncated": False}
 
     monkeypatch.setattr(devgraph_tools, "describe_node", fake)
-    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id: ("Runbook",))
+    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id, engine=None: ("Runbook",))
     return log
 
 
@@ -482,7 +485,7 @@ def test_describe_node_error_surfaces_as_tool_error(served, monkeypatch, tmp_pat
         raise ValueError("no node named 'x' in repository 'demo'")
 
     monkeypatch.setattr(devgraph_tools, "describe_node", boom)
-    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id: ())
+    monkeypatch.setattr(devgraph_tools, "declared_node_labels", lambda registry, repo_id, engine=None: ())
     server = served()
     # In process the SDK raises; over the wire it becomes an is_error result. It hides a
     # crash's own text from the client (as for every built-in), so the text is on __cause__.

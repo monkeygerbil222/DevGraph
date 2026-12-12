@@ -629,8 +629,8 @@ def build_server(
     def declared(repo_id: str, cross_repo: bool) -> tuple[str, ...]:
         """The declared labels a component lookup adds: the repository's, or every registered one's."""
         if cross_repo:
-            return devgraph_tools.all_declared_node_labels(registry)
-        return devgraph_tools.declared_node_labels(registry, repo_id)
+            return devgraph_tools.all_declared_node_labels(registry, engine)
+        return devgraph_tools.declared_node_labels(registry, repo_id, engine)
 
     @server.tool(annotations=_READ_ONLY)
     def search_component(
@@ -664,7 +664,7 @@ def build_server(
         calling repository's declared labels are added."""
         return devgraph_tools.search_component(
             engine, repo_id, query, cross_repo, max_results, modified_within_commits,
-            extra_labels=devgraph_tools.declared_node_labels(registry, repo_id),
+            extra_labels=devgraph_tools.declared_node_labels(registry, repo_id, engine),
         )
 
     @server.tool(annotations=_READ_ONLY)
@@ -682,9 +682,9 @@ def build_server(
         return devgraph_tools.god_nodes(
             engine, repo_id, cross_repo, max_results,
             declared_labels=(
-                devgraph_tools.all_declared_node_labels(registry)
+                devgraph_tools.all_declared_node_labels(registry, engine)
                 if cross_repo
-                else devgraph_tools.declared_node_labels(registry, repo_id)
+                else devgraph_tools.declared_node_labels(registry, repo_id, engine)
             ),
         )
 
@@ -1078,7 +1078,7 @@ def build_server(
         relationship_types, neighbor_labels and max_per_type narrow it."""
         return devgraph_tools.describe_node(
             engine, repo_id, name, label, file, direction, relationship_types, neighbor_labels, max_per_type,
-            declared_labels=devgraph_tools.declared_node_labels(registry, repo_id), owner=owner,
+            declared_labels=devgraph_tools.declared_node_labels(registry, repo_id, engine), owner=owner,
         )
 
     if settings.enable_run_cypher:

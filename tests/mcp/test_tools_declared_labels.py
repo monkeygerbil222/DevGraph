@@ -24,8 +24,12 @@ SCHEMA = """
 
 
 class StubEngine:
-    def __init__(self):
+    def __init__(self, applied=None):
         self.queries = []
+        self.applied = applied
+
+    def read_applied_schema(self, repo_id):
+        return self.applied
 
     def run_cypher(self, query, params=None):
         self.queries.append((query, params or {}))
@@ -85,6 +89,22 @@ def test_unknown_repo_missing_or_invalid_schema_declare_nothing(tmp_path):
     (tmp_path / "devgraph.schema.yaml").write_text("version: 1\nnode_types: [oops\n")
     assert declared_node_labels(StubRegistry({"demo": Repo(tmp_path)}), "demo") == ()
     assert declared_node_labels(None, "demo") == ()
+
+
+def test_applied_labels_win_over_the_schema_file(tmp_path):
+    (tmp_path / "devgraph.schema.yaml").write_text(textwrap.dedent(SCHEMA))
+    registry = StubRegistry({"demo": Repo(tmp_path)})
+    applied = StubEngine({"hash": "h", "labels": ["Folder", "Module", "Bad) DETACH"], "relationship_types": []})
+    assert declared_node_labels(registry, "demo", applied) == ("Folder",)
+    (tmp_path / "devgraph.schema.yaml").write_text("version: 1\nnode_types: [oops\n")
+    assert declared_node_labels(registry, "demo", applied) == ("Folder",)
+    (tmp_path / "devgraph.schema.yaml").unlink()
+    assert declared_node_labels(registry, "demo", applied) == ("Folder",)
+
+
+def test_nothing_applied_falls_back_to_the_schema_file(tmp_path):
+    (tmp_path / "devgraph.schema.yaml").write_text(textwrap.dedent(SCHEMA))
+    assert declared_node_labels(StubRegistry({"demo": Repo(tmp_path)}), "demo", StubEngine()) == ("File",)
 
 
 def test_the_mcp_tool_searches_declared_labels(tmp_path, monkeypatch):
