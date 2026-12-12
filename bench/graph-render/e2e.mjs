@@ -188,6 +188,32 @@ const checks = {
     check("no page errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
+  /* The layout is saved to the view whose positions are on the canvas: on a
+     repository switch to the repository being left (the picker already names
+     the next one), and on page close (a sendBeacon POST) to the current one. */
+  async layoutsave() {
+    const saves = async () => (await fetch(`${BASE}/bench/saves`)).json();
+    let { browser, page, errors } = await open("synth200");
+    await settled(page); await sleep(2500); await saves();
+    await page.evaluate(() => { const sel = document.getElementById("repoSelect"); sel.value = "__all__"; sel.dispatchEvent(new Event("change")); });
+    await page.waitForFunction(() => graphSettled && cachedLayoutScope === "__all__", { timeout: 120000, polling: 200 }).catch(() => {});
+    await sleep(2500);
+    const sw = await saves();
+    check("switching repository saves the layout being left under its own repository",
+      sw.length > 0 && sw[0].repo === "zz-render-synth" && sw[0].keys.length === 200, JSON.stringify(sw.map(x => ({ ...x, keys: x.keys.length }))));
+    check("...and nothing of it under the repository switched to",
+      !sw.slice(0, 1).some(x => x.repo === "__all__"), JSON.stringify(sw.map(x => x.repo)));
+    check("no page errors", !errors.length, errors.join(" | "));
+    await browser.close();
+    ({ browser, page, errors } = await open("synth200"));
+    await settled(page); await sleep(2500); await saves();
+    await page.goto("about:blank");
+    await sleep(1500);
+    const cl = await saves();
+    check("closing the page saves the layout with a beacon POST to the repository shown",
+      cl.length === 1 && cl[0].method === "POST" && cl[0].repo === "zz-render-synth" && cl[0].keys.length === 200, JSON.stringify(cl.map(x => ({ ...x, keys: x.keys.length }))));
+    await browser.close();
+  },
 };
 
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(checks);

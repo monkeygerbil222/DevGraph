@@ -1881,9 +1881,12 @@ function collectLayout() {
   });
   return out;
 }
-function saveCachedLayout(immediate) {
+/* `scope` is the view whose positions are on the canvas: cachedLayoutScope,
+   set when a view's layout is loaded, rather than the repository picker,
+   which already names the next view while the canvas still shows the one
+   being left (refreshGraph flushes it from there). */
+function saveCachedLayout(immediate, scope = cachedLayoutScope ?? layoutScopeId()) {
   if (saveLayoutTimer) { clearTimeout(saveLayoutTimer); saveLayoutTimer = null; }
-  const scope = layoutScopeId();
   const send = () => {
     const positions = collectLayout();
     if (!Object.keys(positions).length) return;
@@ -2683,7 +2686,7 @@ async function refreshGraph(mode, record, structural) {
      outgoing view's positions are flushed first, since the switch replaces
      every element on the canvas and the old positions are gone after it. */
   if (cachedLayoutScope !== layoutScopeId()) {
-    if (cachedLayoutScope !== null) saveCachedLayout(true);
+    if (cachedLayoutScope !== null) saveCachedLayout(true, cachedLayoutScope);
     cachedLayoutScope = layoutScopeId();
     await loadCachedLayout();
   }

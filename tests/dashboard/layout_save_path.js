@@ -24,7 +24,7 @@ const src = [
   grab(/^function layoutScopeId\(\)/m, "}"),
   "let saveLayoutTimer = null;",
   grab(/^function collectLayout\(\)/m, "\n}"),
-  grab(/^function saveCachedLayout\(immediate\)/m, "\n}"),
+  grab(/^function saveCachedLayout\(immediate/m, "\n}"),
 ].join("\n");
 
 // --- stubs ------------------------------------------------------------
@@ -40,7 +40,7 @@ const sandboxGlobals = {
   setTimeout, clearTimeout, console,
 };
 const runner = new Function(...Object.keys(sandboxGlobals),
-  src + "\nreturn { saveCachedLayout, collectLayout, layoutScopeId };");
+  src + "\nreturn { saveCachedLayout, collectLayout, layoutScopeId, setLoadedScope: v => { cachedLayoutScope = v; } };");
 const api = runner(...Object.values(sandboxGlobals));
 
 // --- helpers ----------------------------------------------------------
@@ -114,6 +114,26 @@ const settle = ms => new Promise(r => setTimeout(r, ms));
   api.saveCachedLayout();
   await settle(1500);
   check("saves nothing when no node is server-keyed", calls.length === 0, JSON.stringify(calls));
+
+  // 8. a save goes to the view whose positions are on the canvas. Switching
+  //    repository changes the picker before the canvas is replaced, and the
+  //    outgoing positions used to be sent to the incoming repository.
+  selectedRepo = "incoming";
+  nodes = [mk(K("old", "x.py"), 7, 7)];
+  calls.length = 0;
+  api.saveCachedLayout(true, "outgoing");
+  check("an explicit scope names the repository the save goes to",
+    calls.length === 1 && calls[0].url === "/api/repos/outgoing/layout", JSON.stringify(calls));
+  api.setLoadedScope("loaded");
+  calls.length = 0;
+  api.saveCachedLayout(true);
+  check("without one, a save goes to the view whose layout was loaded, not the picker's",
+    calls.length === 1 && calls[0].url === "/api/repos/loaded/layout", JSON.stringify(calls));
+  api.setLoadedScope(null);
+  const refreshSrc = grab(/^async function refreshGraph\(/m, "\n}");
+  check("a repository switch flushes the outgoing view under its own scope",
+    /if \(cachedLayoutScope !== null\) saveCachedLayout\(true, cachedLayoutScope\);\n\s+cachedLayoutScope = layoutScopeId\(\);/.test(refreshSrc),
+    "refreshGraph saves the outgoing layout under some other scope");
 
   runSyncChecks();
   runLabelChecks();

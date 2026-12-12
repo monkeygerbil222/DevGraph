@@ -749,7 +749,9 @@ def build_router(
         _require_layout_scope(repo_id)
         return load_layout(repo_id)
 
-    @router.put("/repos/{repo_id}/layout")
+    # POST as well as PUT: the canvas saves its layout on page close with
+    # navigator.sendBeacon, which can only POST. Same checks either way.
+    @router.api_route("/repos/{repo_id}/layout", methods=["PUT", "POST"])
     async def put_repo_layout(repo_id: str, request: Request) -> dict[str, Any]:
         _reject_cross_site(request)
         _require_layout_scope(repo_id)

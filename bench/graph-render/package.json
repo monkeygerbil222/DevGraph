@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build-sigma": "esbuild sigma-entry.js --bundle --minify --format=iife --outfile=vendor/sigma-bundle.min.js",
-    "data": "mkdir -p data && node gen.mjs 2000 data/synth2k && node gen.mjs 10000 data/synth10k && node gen.mjs 50000 data/synth50k",
+    "data": "mkdir -p data && node gen.mjs 200 data/synth200 && node gen.mjs 2000 data/synth2k && node gen.mjs 10000 data/synth10k && node gen.mjs 50000 data/synth50k",
     "serve": "node server.mjs 8899",
     "matrix": "./matrix.sh"
   },

@@ -192,3 +192,24 @@ def test_origin_matches_host_case_insensitively(make_client):
     )
     assert res.status_code == 200
     assert engine.queries == ["RETURN 1"]
+
+
+# The canvas saves its layout on page close with navigator.sendBeacon, which
+# can only POST; the route was PUT-only, so every such save got 405.
+_SAME_ORIGIN = {"host": "127.0.0.1:8765", "origin": "http://127.0.0.1:8765", "sec-fetch-site": "same-origin"}
+
+
+def test_layout_route_accepts_beacon_post(make_client, tmp_path):
+    client, _, _ = make_client()
+    positions = {"k": [1, 2]}
+    res = client.post("/api/repos/__all__/layout", json=positions, headers=_SAME_ORIGIN)
+    assert res.status_code == 200
+    assert client.get("/api/repos/__all__/layout", headers={"host": "127.0.0.1:8765"}).json() == positions
+
+
+@pytest.mark.parametrize("headers", [*_CROSS_SITE, _REBOUND], ids=["cross-origin", "cross-site", "rebound"])
+def test_layout_beacon_post_gets_the_same_origin_checks(make_client, tmp_path, headers):
+    client, _, _ = make_client()
+    res = client.post("/api/repos/__all__/layout", json={"k": [1, 2]}, headers=headers)
+    assert res.status_code == 403
+    assert not any(tmp_path.rglob("*.json"))

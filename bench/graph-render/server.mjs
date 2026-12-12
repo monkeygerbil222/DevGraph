@@ -16,6 +16,7 @@ const port = +process.argv[2] || 8899;
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const worktree = process.argv[3] || path.resolve(here, "../..");
 let ds = "synth2k", apiBody = null, meta = null;
+const saves = [];
 function loadDs(name) {
   ds = name;
   apiBody = fs.readFileSync(path.join(here, "data", `${name}.api.json`));
@@ -49,11 +50,19 @@ http.createServer((req, res) => {
   if (p === "/" ) { res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" }); return res.end(pageHtml(u.searchParams.get("variant"))); }
   if (p.startsWith("/static/")) return sendFile(res, path.join(worktree, "devgraph/dashboard", p));
   if (p.startsWith("/bench/ds/")) { loadDs(p.slice(10)); return json(res, { ds, meta }); }
+  if (p === "/bench/saves") { const out = saves.splice(0); return json(res, out); }
   if (p.startsWith("/bench/")) return sendFile(res, path.join(here, p.slice(7)));
   if (p === "/api/events") { res.writeHead(200, { "Content-Type": "text/event-stream" }); res.write(":\n\n"); return; }
   if (p === "/api/repos") return json(res, { repos: [{ repo_id: meta.repo, active: true, path: "/tmp/x" }] });
   if (/^\/api\/repos\/[^/]+\/schema$/.test(p)) return json(res, { node_types: [], relationship_types: [], schema_state: "ok", hidden_properties: [] });
-  if (/^\/api\/repos\/[^/]+\/layout$/.test(p)) { if (req.method === "PUT") { req.resume(); return json(res, { ok: true }); } return json(res, {}); }
+  // layout writes as the real route takes them (PUT, or POST from sendBeacon), recorded for /bench/saves
+  if (/^\/api\/repos\/[^/]+\/layout$/.test(p)) {
+    if (req.method === "GET") return json(res, {});
+    if (req.method !== "PUT" && req.method !== "POST") { res.writeHead(405); return res.end(); }
+    let body = ""; req.on("data", c => body += c);
+    req.on("end", () => { saves.push({ method: req.method, repo: decodeURIComponent(p.split("/")[3]), keys: Object.keys(JSON.parse(body || "{}")) }); json(res, { ok: true }); });
+    return;
+  }
   if (p === "/api/cypher") {
     let body = "";
     req.on("data", c => body += c);
